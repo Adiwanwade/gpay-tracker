@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GPay Monthly Expense Tracker</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans p-4 md:p-8">
+  <div class="max-w-6xl mx-auto space-y-6">
+    
+    <!-- Header & Month Filter -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-800 pb-4">
+      <div>
+        <h1 class="text-2xl font-bold text-emerald-400">GPay Monthly Expense & Split Tracker</h1>
+        <p class="text-sm text-slate-400">Tracks Debits, Credits & Friend Reimbursements for true Net Spending</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <label class="text-sm text-slate-400">Month:</label>
+        <input type="month" id="monthFilter" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-emerald-500" />
+        <button onclick="exportCSV()" class="bg-slate-800 hover:bg-slate-700 text-xs px-3 py-2 rounded-lg border border-slate-700 transition">Export CSV</button>
+      </div>
+    </div>
+
+    <!-- Summary Cards (4-card layout showing Gross, Reimbursed, Net, and Other Income) -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Net Personal Spend</p>
+        <p id="netSpent" class="text-2xl font-bold text-white mt-1">₹0</p>
+        <p class="text-[11px] text-slate-500 mt-1">Gross Debit minus Split Settlements</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Gross Paid (Debits)</p>
+        <p id="grossDebit" class="text-2xl font-bold text-rose-400 mt-1">₹0</p>
+        <p id="topCategory" class="text-[11px] text-slate-400 mt-1">Top: —</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Split Settled (Credits)</p>
+        <p id="splitCredit" class="text-2xl font-bold text-sky-400 mt-1">₹0</p>
+        <p class="text-[11px] text-slate-500 mt-1">Reimbursed by friends</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Other Credits / Income</p>
+        <p id="otherCredit" class="text-2xl font-bold text-emerald-400 mt-1">₹0</p>
+        <p id="txCount" class="text-[11px] text-slate-400 mt-1">0 total transactions</p>
+      </div>
+    </div>
+
+    <!-- Import & Manual Entry Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      
+      <!-- Google Takeout / CSV Upload -->
+      <div class="bg-slate-900 border border-slate-800 p-5 rounded-xl space-y-3">
+        <h2 class="text-lg font-semibold text-slate-200">1. Import GPay / Bank Statement</h2>
+        <p class="text-xs text-slate-400">Imports both <strong>Paid/Sent (Debits)</strong> and <strong>Received (Credits)</strong>. Incoming GPay transfers from friends default to <em>Split Settled</em> so they offset your expenses.</p>
+        <input type="file" id="fileInput" class="block w-full text-sm text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-emerald-600 file:text-white hover:file:bg-emerald-500 cursor-pointer" />
+        <div id="importStatus" class="text-xs text-emerald-400"></div>
+      </div>
+
+      <!-- Manual Quick Add -->
+      <form id="manualForm" class="bg-slate-900 border border-slate-800 p-5 rounded-xl space-y-3">
+        <div class="flex justify-between items-center">
+          <h2 class="text-lg font-semibold text-slate-200">2. Quick Add Transaction</h2>
+          <select id="typeInput" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs font-medium text-emerald-400 focus:outline-none">
+            <option value="debit">Debit (Expense)</option>
+            <option value="split_credit">Credit: Split Settled (Offsets Expense)</option>
+            <option value="income_credit">Credit: Income / Refund</option>
+          </select>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <input type="text" id="merchantInput" placeholder="Merchant / Friend's Name" required class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500" />
+          <input type="number" id="amountInput" placeholder="Amount (₹)" step="0.01" required class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500" />
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <input type="text" id="noteInput" placeholder="Note (e.g. Dinner split)" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500" />
+          <select id="categoryInput" class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-2 text-sm focus:outline-none focus:border-emerald-500">
+            <option value="Auto">Auto-Detect</option>
+            <option value="Grocery">Grocery</option>
+            <option value="Food & Dining">Food & Dining</option>
+            <option value="Travel & Commute">Travel & Commute</option>
+            <option value="Bills & Utilities">Bills & Utilities</option>
+            <option value="Shopping">Shopping</option>
+            <option value="Rent & PG">Rent & PG</option>
+            <option value="Split Settlement">Split Settlement</option>
+            <option value="Other">Other</option>
+          </select>
+          <input type="date" id="dateInput" required class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-2 text-sm focus:outline-none focus:border-emerald-500" />
+        </div>
+        <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-2 rounded-lg text-sm transition">+ Add Transaction</button>
+      </form>
+    </div>
+
+    <!-- Month-wise Quick Switcher Pills -->
+    <div id="monthPillsContainer" class="bg-slate-900 border border-slate-800 p-4 rounded-xl hidden">
+      <p class="text-xs uppercase tracking-wider text-slate-400 mb-2">Available Months (Net Spend)</p>
+      <div id="monthPills" class="flex flex-wrap gap-2"></div>
+    </div>
+
+    <!-- Chart & Transactions Table -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div class="bg-slate-900 border border-slate-800 p-5 rounded-xl flex flex-col items-center justify-center">
+        <div class="w-full flex justify-between items-center mb-3">
+          <h3 class="text-sm font-semibold text-slate-300">Net Spend by Category</h3>
+          <span class="text-[10px] text-slate-400">After split offsets</span>
+        </div>
+        <div class="w-56 h-56">
+          <canvas id="categoryChart"></canvas>
+        </div>
+      </div>
+
+      <!-- Transactions Table -->
+      <div class="lg:col-span-2 bg-slate-900 border border-slate-800 p-5 rounded-xl overflow-hidden flex flex-col">
+        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <h3 class="text-sm font-semibold text-slate-300">Transactions</h3>
+            <select id="typeFilter" onchange="renderDashboard()" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-300">
+              <option value="ALL">All Types (Debit & Credit)</option>
+              <option value="debit">Debits Only (-)</option>
+              <option value="split_credit">Split Credits Only (+)</option>
+              <option value="income_credit">Other Credits Only (+)</option>
+            </select>
+            <select id="categoryFilter" onchange="renderDashboard()" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-300">
+              <option value="ALL">All Categories</option>
+              <option value="Grocery">Grocery</option>
+              <option value="Food & Dining">Food & Dining</option>
+              <option value="Travel & Commute">Travel & Commute</option>
+              <option value="Bills & Utilities">Bills & Utilities</option>
+              <option value="Shopping">Shopping</option>
+              <option value="Rent & PG">Rent & PG</option>
+              <option value="Split Settlement">Split Settlement</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <button onclick="clearAllData()" class="text-xs text-rose-400 hover:underline">Reset All Data</button>
+        </div>
+        <div class="overflow-x-auto max-h-96 overflow-y-auto">
+          <table class="w-full text-left text-sm">
+            <thead class="text-xs uppercase text-slate-400 border-b border-slate-800 sticky top-0 bg-slate-900">
+              <tr>
+                <th class="py-2">Date</th>
+                <th class="py-2">Person / Merchant & Note</th>
+                <th class="py-2">Type</th>
+                <th class="py-2">Category</th>
+                <th class="py-2 text-right">Amount</th>
+                <th class="py-2 text-right"></th>
+              </tr>
+            </thead>
+            <tbody id="txTableBody" class="divide-y divide-slate-800/60"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    const CATEGORIES = ['Grocery', 'Food & Dining', 'Travel & Commute', 'Bills & Utilities', 'Shopping', 'Rent & PG', 'Split Settlement', 'Other'];
+    const CATEGORY_RULES = {
+      'Grocery': ['zepto', 'blinkit', 'instamart', 'bigbasket', 'dmart', 'reliance fresh', 'supermarket', 'kirana', 'milk', 'vegetables', 'veggies', 'fruits', 'ratnadeep', 'more', 'grocery', 'groceries', 'curd', 'eggs', 'bread'],
+      'Food & Dining': ['swiggy', 'zomato', 'restaurant', 'cafe', 'coffee', 'chai', 'tea', 'bakery', 'biryani', 'mcdonald', 'kfc', 'domino', 'pizza', 'burger', 'tiffin', 'lunch', 'dinner', 'breakfast', 'snacks', 'juice', 'food', 'mess', 'canteen'],
+      'Travel & Commute': ['uber', 'ola', 'rapido', 'metro', 'irctc', 'redbus', 'petrol', 'fuel', 'shell', 'hpcl', 'bpcl', 'indian oil', 'parking', 'fastag', 'cab', 'auto', 'rickshaw', 'bike', 'ride', 'bus', 'train', 'flight', 'travel', 'commute', 'drop', 'pickup'],
+      'Bills & Utilities': ['airtel', 'jio', 'vi ', 'act fibernet', 'broadband', 'wifi', 'electricity', 'bescom', 'tsspdcl', 'water', 'gas', 'recharge', 'netflix', 'spotify', 'google one', 'bill', 'mobile'],
+      'Shopping': ['amazon', 'flipkart', 'myntra', 'ajio', 'zudio', 'decathlon', 'croma', 'reliance digital', 'nykaa', 'meesho', 'clothes', 'shoes', 'shopping'],
+      'Rent & PG': ['rent', 'pg ', 'pg', 'hostel', 'maintenance', 'landlord', 'deposit', 'maid', 'cook', 'laundry']
+    };
+
+    let transactions = JSON.parse(localStorage.getItem('gpay_expenses_v1') || '[]').map(t => ({
+      ...t,
+      type: t.type || 'debit'
+    }));
+    let learnedMerchants = JSON.parse(localStorage.getItem('gpay_learned_merchants_v1') || '{}');
+    let chartInstance = null;
+
+    const now = new Date();
+    const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    document.getElementById('monthFilter').value = currentMonthStr;
+    document.getElementById('dateInput').value = now.toISOString().split('T')[0];
+
+    function autoCategorize(merchant, note = '', type = 'debit') {
+      const noteText = (note || '').toLowerCase().trim();
+      const merchantText = (merchant || '').toLowerCase().trim();
+
+      if (noteText) {
+        for (const [category, keywords] of Object.entries(CATEGORY_RULES)) {
+          if (keywords.some(kw => noteText.includes(kw))) return category;
+        }
+      }
+
+      if (type === 'split_credit') {
+        return 'Split Settlement';
+      }
+
+      if (learnedMerchants[merchantText]) {
+        return learnedMerchants[merchantText];
+      }
+
+      for (const [category, keywords] of Object.entries(CATEGORY_RULES)) {
+        if (keywords.some(kw => merchantText.includes(kw))) return category;
+      }
+
+      return 'Other';
+    }
+
+    function formatLocalDate(dateObj) {
+      const y = dateObj.getFullYear();
+      const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const d = String(dateObj.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function parseTakeoutText(rawText) {
+      const clean = rawText.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+
+      // Match both Debits (Paid/Sent) and Credits (Received)
+      const txMatch = clean.match(/(Paid|Sent|Received)\s+(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)(?:\s+(?:to|from)\s+(.+?))?(?:\s+using\b|\s+in\b|\s+on\b|$)/i);
+      if (!txMatch) return null;
+
+      const action = txMatch[1].toLowerCase();
+      const isCredit = action === 'received';
+      const amount = parseFloat(txMatch[2].replace(/,/g, ''));
+      if (isNaN(amount) || amount <= 0) return null;
+
+      let merchant = (txMatch[3] || (isCredit ? 'GPay Sender' : 'GPay Merchant')).trim();
+      merchant = merchant.replace(/\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},\s+\d{4}.*$/i, '').trim();
+
+      let note = '';
+      const noteMatch = clean.match(/(?:Note|Message|Memo|Description)\s*:\s*([^|•\n]+?)(?=\s*(?:Details|Products|Why is this here|Status|Completed|Transaction ID|$))/i);
+      if (noteMatch) {
+        note = noteMatch[1].trim();
+      }
+
+      const dateMatch = clean.match(/((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},\s+\d{4}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4})/i);
+      if (!dateMatch) return null;
+
+      const parsedDate = new Date(dateMatch[1]);
+      if (isNaN(parsedDate)) return null;
+
+      // Determine credit subtype: cashback/reward/refund vs friend split settlement
+      let type = 'debit';
+      if (isCredit) {
+        const lowerClean = clean.toLowerCase();
+        if (lowerClean.includes('cashback') || lowerClean.includes('reward') || lowerClean.includes('refund') || lowerClean.includes('salary')) {
+          type = 'income_credit';
+        } else {
+          type = 'split_credit';
+        }
+      }
+
+      let category = autoCategorize(merchant, note, type);
+      if (category === 'Other' || (type === 'split_credit' && category === 'Split Settlement')) {
+        for (const [cat, keywords] of Object.entries(CATEGORY_RULES)) {
+          if (keywords.some(kw => clean.toLowerCase().includes(kw))) {
+            category = cat;
+            break;
+          }
+        }
+      }
+
+      return {
+        id: crypto.randomUUID(),
+        date: formatLocalDate(parsedDate),
+        merchant: merchant || 'GPay Payment',
+        note,
+        amount,
+        type,
+        category
+      };
+    }
+
+    function saveAndRender() {
+      localStorage.setItem('gpay_expenses_v1', JSON.stringify(transactions));
+      localStorage.setItem('gpay_learned_merchants_v1', JSON.stringify(learnedMerchants));
+      renderMonthPills();
+      renderDashboard();
+    }
+
+    document.getElementById('manualForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const type = document.getElementById('typeInput').value;
+      const merchant = document.getElementById('merchantInput').value.trim();
+      const amount = parseFloat(document.getElementById('amountInput').value);
+      const note = document.getElementById('noteInput').value.trim();
+      const selectedCat = document.getElementById('categoryInput').value;
+      const date = document.getElementById('dateInput').value;
+
+      if (!merchant || isNaN(amount) || amount <= 0) return;
+
+      const finalCategory = selectedCat === 'Auto' ? autoCategorize(merchant, note, type) : selectedCat;
+      if (type === 'debit' && selectedCat !== 'Auto' && !note) {
+        learnedMerchants[merchant.toLowerCase()] = selectedCat;
+      }
+
+      transactions.push({
+        id: crypto.randomUUID(),
+        date,
+        merchant,
+        note,
+        amount,
+        type,
+        category: finalCategory
+      });
+
+      e.target.reset();
+      document.getElementById('dateInput').value = now.toISOString().split('T')[0];
+      saveAndRender();
+    });
+
+    document.getElementById('fileInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const text = await file.text();
+      let debitCount = 0;
+      let creditCount = 0;
+
+      const existingKeys = new Set(transactions.map(t => `${t.date}|${t.type}|${t.merchant}|${t.amount}`));
+
+      const addIfUnique = (tx) => {
+        if (!tx) return;
+        const key = `${tx.date}|${tx.type}|${tx.merchant}|${tx.amount}`;
+        if (!existingKeys.has(key)) {
+          existingKeys.add(key);
+          transactions.push(tx);
+          if (tx.type === 'debit') debitCount++;
+          else creditCount++;
+        }
+      };
+
+      if (file.name.endsWith('.json')) {
+        try {
+          const data = JSON.parse(text);
+          data.forEach(item => {
+            const subtext = (item.subtitles || []).map(s => s.name).join(' ');
+            const combined = `${item.title || ''} ${subtext} ${item.time ? new Date(item.time).toDateString() : ''}`;
+            addIfUnique(parseTakeoutText(combined));
+          });
+        } catch (err) {
+          alert('Invalid JSON format.');
+        }
+      } else if (file.name.endsWith('.html')) {
+        const doc = new DOMParser().parseFromString(text, 'text/html');
+        const cells = doc.querySelectorAll('.outer-cell, .content-cell');
+        if (cells.length > 0) {
+          cells.forEach(cell => addIfUnique(parseTakeoutText(cell.textContent || '')));
+        } else {
+          const lines = (doc.body.innerText || '').split('\n');
+          for (let i = 0; i < lines.length; i++) {
+            const chunk = `${lines[i]} ${lines[i + 1] || ''} ${lines[i + 2] || ''}`;
+            addIfUnique(parseTakeoutText(chunk));
+          }
+        }
+      } else if (file.name.endsWith('.csv')) {
+        const lines = text.split('\n').slice(1);
+        lines.forEach(line => {
+          const cols = line.split(',');
+          if (cols.length >= 3) {
+            const date = cols[0].trim();
+            const merchant = cols[1].replace(/"/g, '').trim();
+            const rawAmt = cols[2].trim();
+            const isCredit = rawAmt.startsWith('+') || (cols[4] && /credit|cr/i.test(cols[4]));
+            const amount = parseFloat(rawAmt.replace(/[^\d.]/g, ''));
+            const note = cols[3] ? cols[3].replace(/"/g, '').trim() : '';
+            const type = isCredit ? 'split_credit' : 'debit';
+            if (merchant && !isNaN(amount) && amount > 0) {
+              addIfUnique({ id: crypto.randomUUID(), date, merchant, note, amount, type, category: autoCategorize(merchant, note, type) });
+            }
+          }
+        });
+      }
+
+      const statusEl = document.getElementById('importStatus');
+      if (debitCount + creditCount > 0) {
+        statusEl.className = 'text-xs text-emerald-400';
+        statusEl.textContent = `Imported ${debitCount} debits and ${creditCount} credits!`;
+        const latestMonth = [...transactions].sort((a, b) => b.date.localeCompare(a.date))[0].date.slice(0, 7);
+        document.getElementById('monthFilter').value = latestMonth;
+      } else {
+        statusEl.className = 'text-xs text-amber-400';
+        statusEl.textContent = `Imported 0 new transactions. Ensure you uploaded the Google Pay "My Activity" file.`;
+      }
+
+      saveAndRender();
+    });
+
+    function renderMonthPills() {
+      const container = document.getElementById('monthPillsContainer');
+      const pillsEl = document.getElementById('monthPills');
+      const selectedMonth = document.getElementById('monthFilter').value;
+
+      const monthNet = {};
+      transactions.forEach(t => {
+        const m = t.date.slice(0, 7);
+        if (!monthNet[m]) monthNet[m] = 0;
+        if (t.type === 'debit') monthNet[m] += t.amount;
+        else if (t.type === 'split_credit') monthNet[m] -= t.amount;
+      });
+
+      const months = Object.keys(monthNet).sort();
+      if (months.length === 0) {
+        container.classList.add('hidden');
+        return;
+      }
+
+      container.classList.remove('hidden');
+      pillsEl.innerHTML = months.map(m => {
+        const active = m === selectedMonth;
+        return `
+          <button onclick="selectMonth('${m}')" class="px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
+            active
+              ? 'bg-emerald-600 border-emerald-500 text-white'
+              : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-600'
+          }">
+            ${m} • Net ₹${Math.max(0, Math.round(monthNet[m])).toLocaleString('en-IN')}
+          </button>
+        `;
+      }).join('');
+    }
+
+    function selectMonth(monthStr) {
+      document.getElementById('monthFilter').value = monthStr;
+      renderMonthPills();
+      renderDashboard();
+    }
+
+    function updateType(id, newType) {
+      const tx = transactions.find(t => t.id === id);
+      if (tx) {
+        tx.type = newType;
+        if (newType === 'split_credit' && tx.category === 'Other') {
+          tx.category = 'Split Settlement';
+        }
+        saveAndRender();
+      }
+    }
+
+    function updateCategory(id, newCategory) {
+      const tx = transactions.find(t => t.id === id);
+      if (tx) {
+        tx.category = newCategory;
+        if (tx.type === 'debit' && !tx.note) {
+          learnedMerchants[tx.merchant.toLowerCase()] = newCategory;
+        }
+        saveAndRender();
+      }
+    }
+
+    function deleteTx(id) {
+      transactions = transactions.filter(t => t.id !== id);
+      saveAndRender();
+    }
+
+    function clearAllData() {
+      if (confirm('Delete all stored transactions and learned rules?')) {
+        transactions = [];
+        learnedMerchants = {};
+        saveAndRender();
+      }
+    }
+
+    function exportCSV() {
+      const selectedMonth = document.getElementById('monthFilter').value;
+      const filtered = transactions.filter(t => t.date.startsWith(selectedMonth));
+      const rows = [['Date', 'Type', 'Merchant', 'Note', 'Category', 'Amount'], ...filtered.map(t => [t.date, t.type, `"${t.merchant}"`, `"${t.note || ''}"`, t.category, t.amount])];
+      const csvContent = 'data:text/csv;charset=utf-8,' + rows.map(e => e.join(',')).join('\n');
+      const link = document.createElement('a');
+      link.setAttribute('href', encodeURI(csvContent));
+      link.setAttribute('download', `gpay-ledger-${selectedMonth}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
+
+    document.getElementById('monthFilter').addEventListener('change', () => {
+      renderMonthPills();
+      renderDashboard();
+    });
+
+    function renderDashboard() {
+      const selectedMonth = document.getElementById('monthFilter').value;
+      const selectedType = document.getElementById('typeFilter').value;
+      const selectedCategory = document.getElementById('categoryFilter').value;
+
+      const monthTx = transactions
+        .filter(t => t.date && t.date.startsWith(selectedMonth))
+        .sort((a, b) => b.date.localeCompare(a.date));
+
+      let grossDebit = 0;
+      let splitCredit = 0;
+      let otherCredit = 0;
+
+      const catNetTotals = {};
+      CATEGORIES.forEach(c => catNetTotals[c] = 0);
+
+      monthTx.forEach(t => {
+        if (t.type === 'debit') {
+          grossDebit += t.amount;
+          catNetTotals[t.category] = (catNetTotals[t.category] || 0) + t.amount;
+        } else if (t.type === 'split_credit') {
+          splitCredit += t.amount;
+          // If tagged to a specific category (e.g. Food & Dining), subtract it from that category's net spend
+          if (t.category !== 'Split Settlement' && t.category !== 'Other') {
+            catNetTotals[t.category] = (catNetTotals[t.category] || 0) - t.amount;
+          }
+        } else if (t.type === 'income_credit') {
+          otherCredit += t.amount;
+        }
+      });
+
+      const netSpent = Math.max(0, grossDebit - splitCredit);
+
+      document.getElementById('netSpent').textContent = `₹${netSpent.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+      document.getElementById('grossDebit').textContent = `₹${grossDebit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+      document.getElementById('splitCredit').textContent = `₹${splitCredit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+      document.getElementById('otherCredit').textContent = `₹${otherCredit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+      document.getElementById('txCount').textContent = `${monthTx.length} total transactions`;
+
+      const sortedCats = Object.entries(catNetTotals)
+        .filter(([cat, val]) => val > 0 && cat !== 'Split Settlement')
+        .sort((a, b) => b[1] - a[1]);
+
+      document.getElementById('topCategory').textContent = sortedCats.length
+        ? `Top: ${sortedCats[0][0]} (₹${Math.round(sortedCats[0][1]).toLocaleString('en-IN')})`
+        : 'Top: —';
+
+      const visibleTx = monthTx.filter(t => {
+        const typeOk = selectedType === 'ALL' || t.type === selectedType;
+        const catOk = selectedCategory === 'ALL' || t.category === selectedCategory;
+        return typeOk && catOk;
+      });
+
+      const tbody = document.getElementById('txTableBody');
+      tbody.innerHTML = visibleTx.length === 0
+        ? `<tr><td colspan="6" class="py-6 text-center text-slate-500">No matching transactions for ${selectedMonth}.</td></tr>`
+        : visibleTx.map(t => {
+          const isDebit = t.type === 'debit';
+          const amtColor = isDebit ? 'text-rose-400' : (t.type === 'split_credit' ? 'text-sky-400' : 'text-emerald-400');
+          const sign = isDebit ? '-' : '+';
+          return `
+            <tr class="hover:bg-slate-800/40">
+              <td class="py-2.5 text-slate-400 text-xs whitespace-nowrap">${t.date}</td>
+              <td class="py-2.5">
+                <div class="font-medium text-slate-200">${t.merchant}</div>
+                ${t.note ? `<div class="text-xs text-emerald-400/90 mt-0.5">Note: ${t.note}</div>` : ''}
+              </td>
+              <td class="py-2.5">
+                <select onchange="updateType('${t.id}', this.value)" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs ${amtColor}">
+                  <option value="debit" ${t.type === 'debit' ? 'selected' : ''}>Debit (-)</option>
+                  <option value="split_credit" ${t.type === 'split_credit' ? 'selected' : ''}>Split Credit (+)</option>
+                  <option value="income_credit" ${t.type === 'income_credit' ? 'selected' : ''}>Income / Refund (+)</option>
+                </select>
+              </td>
+              <td class="py-2.5">
+                <select onchange="updateCategory('${t.id}', this.value)" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-300">
+                  ${CATEGORIES.map(c => `<option value="${c}" ${t.category === c ? 'selected' : ''}>${c}</option>`).join('')}
+                </select>
+              </td>
+              <td class="py-2.5 text-right font-semibold whitespace-nowrap ${amtColor}">${sign}₹${t.amount.toLocaleString('en-IN')}</td>
+              <td class="py-2.5 text-right">
+                <button onclick="deleteTx('${t.id}')" class="text-slate-500 hover:text-rose-400 text-xs px-1">✕</button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+
+      const ctx = document.getElementById('categoryChart').getContext('2d');
+      if (chartInstance) chartInstance.destroy();
+      chartInstance = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+          labels: sortedCats.map(c => c[0]),
+          datasets: [{
+            data: sortedCats.map(c => c[1]),
+            backgroundColor: ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#64748b'],
+            borderWidth: 0
+          }]
+        },
+        options: {
+          plugins: {
+            legend: { position: 'bottom', labels: { color: '#cbd5e1', boxWidth: 12, font: { size: 11 } } }
+          }
+        }
+      });
+    }
+
+    renderMonthPills();
+    renderDashboard();
+  </script>
+</body>
+</html>
