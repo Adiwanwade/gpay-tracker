@@ -14,7 +14,7 @@
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-800 pb-4">
       <div>
         <h1 class="text-2xl font-bold text-emerald-400">GPay Monthly Expense & Split Tracker</h1>
-        <p class="text-sm text-slate-400">Tracks Debits, Credits & Friend Reimbursements for true Net Spending</p>
+        <p class="text-sm text-slate-400">Tracks Completed Debits, Credits & Friend Reimbursements (ignores failed attempts)</p>
       </div>
       <div class="flex items-center gap-3">
         <label class="text-sm text-slate-400">Month:</label>
@@ -23,7 +23,7 @@
       </div>
     </div>
 
-    <!-- Summary Cards (4-card layout showing Gross, Reimbursed, Net, and Other Income) -->
+    <!-- Summary Cards -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
         <p class="text-xs uppercase tracking-wider text-slate-400">Net Personal Spend</p>
@@ -41,7 +41,7 @@
         <p class="text-[11px] text-slate-500 mt-1">Reimbursed by friends</p>
       </div>
       <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-        <p class="text-xs uppercase tracking-wider text-slate-400">Other Credits / Income</p>
+        <p class="text-xs uppercase tracking-wider text-slate-400">Other Credits / Rewards</p>
         <p id="otherCredit" class="text-2xl font-bold text-emerald-400 mt-1">₹0</p>
         <p id="txCount" class="text-[11px] text-slate-400 mt-1">0 total transactions</p>
       </div>
@@ -53,7 +53,7 @@
       <!-- Google Takeout / CSV Upload -->
       <div class="bg-slate-900 border border-slate-800 p-5 rounded-xl space-y-3">
         <h2 class="text-lg font-semibold text-slate-200">1. Import GPay / Bank Statement</h2>
-        <p class="text-xs text-slate-400">Imports both <strong>Paid/Sent (Debits)</strong> and <strong>Received (Credits)</strong>. Incoming GPay transfers from friends default to <em>Split Settled</em> so they offset your expenses.</p>
+        <p class="text-xs text-slate-400">Imports completed <strong>Paid/Sent</strong> and <strong>Received</strong> transactions while skipping <em>Failed / Declined / Cancelled</em> payments.</p>
         <input type="file" id="fileInput" class="block w-full text-sm text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-emerald-600 file:text-white hover:file:bg-emerald-500 cursor-pointer" />
         <div id="importStatus" class="text-xs text-emerald-400"></div>
       </div>
@@ -65,7 +65,7 @@
           <select id="typeInput" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs font-medium text-emerald-400 focus:outline-none">
             <option value="debit">Debit (Expense)</option>
             <option value="split_credit">Credit: Split Settled (Offsets Expense)</option>
-            <option value="income_credit">Credit: Income / Refund</option>
+            <option value="income_credit">Credit: Income / Reward</option>
           </select>
         </div>
         <div class="grid grid-cols-2 gap-3">
@@ -118,7 +118,7 @@
               <option value="ALL">All Types (Debit & Credit)</option>
               <option value="debit">Debits Only (-)</option>
               <option value="split_credit">Split Credits Only (+)</option>
-              <option value="income_credit">Other Credits Only (+)</option>
+              <option value="income_credit">Rewards / Other Credits (+)</option>
             </select>
             <select id="categoryFilter" onchange="renderDashboard()" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-300">
               <option value="ALL">All Categories</option>
@@ -209,20 +209,44 @@
       return `${y}-${m}-${d}`;
     }
 
+    // Returns { skippedFailed: true } if the transaction failed/cancelled, or a parsed transaction object, or null if non-transaction
     function parseTakeoutText(rawText) {
       const clean = rawText.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
 
-      // Match both Debits (Paid/Sent) and Credits (Received)
-      const txMatch = clean.match(/(Paid|Sent|Received)\s+(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)(?:\s+(?:to|from)\s+(.+?))?(?:\s+using\b|\s+in\b|\s+on\b|$)/i);
+      // Step 1: Extract date first
+      const dateRegex = /((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},\s+\d{4}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4})/i;
+      const dateMatch = clean.match(dateRegex);
+      if (!dateMatch) return null;
+
+      const parsedDate = new Date(dateMatch[1]);
+      if (isNaN(parsedDate)) return null;
+
+      // Step 2: Isolate header before the date
+      const headerPart = clean.slice(0, dateMatch.index).trim();
+      const txMatch = headerPart.match(/(Paid|Sent|Received)\s+(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)(?:\s+(?:to|from)\s+(.+?))?(?:\s+using\b|\s+in\b|\s+on\b|$)/i);
       if (!txMatch) return null;
+
+      // Step 3: Filter out Failed, Declined, Cancelled, Expired, or Pending transactions
+      const tailPart = clean.slice(dateMatch.index).toLowerCase();
+      if (
+        /\b(failed|declined|cancelled|canceled|expired|unsuccessful|pending|reversed)\b/.test(tailPart) &&
+        !/\bcompleted\b/.test(tailPart)
+      ) {
+        return { skippedFailed: true };
+      }
 
       const action = txMatch[1].toLowerCase();
       const isCredit = action === 'received';
       const amount = parseFloat(txMatch[2].replace(/,/g, ''));
       if (isNaN(amount) || amount <= 0) return null;
 
-      let merchant = (txMatch[3] || (isCredit ? 'GPay Sender' : 'GPay Merchant')).trim();
-      merchant = merchant.replace(/\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},\s+\d{4}.*$/i, '').trim();
+      const timeMatch = clean.match(/(\d{1,2}:\d{2}:\d{2})/);
+      const txTime = timeMatch ? timeMatch[1] : '';
+
+      let merchant = (txMatch[3] || '').trim();
+      if (!merchant) {
+        merchant = isCredit ? 'Received via UPI' : 'GPay Payment';
+      }
 
       let note = '';
       const noteMatch = clean.match(/(?:Note|Message|Memo|Description)\s*:\s*([^|•\n]+?)(?=\s*(?:Details|Products|Why is this here|Status|Completed|Transaction ID|$))/i);
@@ -230,17 +254,18 @@
         note = noteMatch[1].trim();
       }
 
-      const dateMatch = clean.match(/((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},\s+\d{4}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4})/i);
-      if (!dateMatch) return null;
-
-      const parsedDate = new Date(dateMatch[1]);
-      if (isNaN(parsedDate)) return null;
-
-      // Determine credit subtype: cashback/reward/refund vs friend split settlement
       let type = 'debit';
       if (isCredit) {
+        const lowerHeader = headerPart.toLowerCase();
         const lowerClean = clean.toLowerCase();
-        if (lowerClean.includes('cashback') || lowerClean.includes('reward') || lowerClean.includes('refund') || lowerClean.includes('salary')) {
+        if (
+          lowerHeader === 'received' ||
+          merchant.toLowerCase() === 'google' ||
+          lowerClean.includes('cashback') ||
+          lowerClean.includes('reward') ||
+          lowerClean.includes('refund') ||
+          lowerClean.includes('salary')
+        ) {
           type = 'income_credit';
         } else {
           type = 'split_credit';
@@ -260,7 +285,8 @@
       return {
         id: crypto.randomUUID(),
         date: formatLocalDate(parsedDate),
-        merchant: merchant || 'GPay Payment',
+        txTime,
+        merchant,
         note,
         amount,
         type,
@@ -294,6 +320,7 @@
       transactions.push({
         id: crypto.randomUUID(),
         date,
+        txTime: '',
         merchant,
         note,
         amount,
@@ -312,16 +339,21 @@
       const text = await file.text();
       let debitCount = 0;
       let creditCount = 0;
+      let skippedFailedCount = 0;
 
-      const existingKeys = new Set(transactions.map(t => `${t.date}|${t.type}|${t.merchant}|${t.amount}`));
+      const existingKeys = new Set(transactions.map(t => `${t.date}|${t.txTime || ''}|${t.type}|${t.merchant}|${t.amount}`));
 
-      const addIfUnique = (tx) => {
-        if (!tx) return;
-        const key = `${tx.date}|${tx.type}|${tx.merchant}|${tx.amount}`;
+      const handleParsed = (parsed) => {
+        if (!parsed) return;
+        if (parsed.skippedFailed) {
+          skippedFailedCount++;
+          return;
+        }
+        const key = `${parsed.date}|${parsed.txTime || ''}|${parsed.type}|${parsed.merchant}|${parsed.amount}`;
         if (!existingKeys.has(key)) {
           existingKeys.add(key);
-          transactions.push(tx);
-          if (tx.type === 'debit') debitCount++;
+          transactions.push(parsed);
+          if (parsed.type === 'debit') debitCount++;
           else creditCount++;
         }
       };
@@ -331,27 +363,33 @@
           const data = JSON.parse(text);
           data.forEach(item => {
             const subtext = (item.subtitles || []).map(s => s.name).join(' ');
-            const combined = `${item.title || ''} ${subtext} ${item.time ? new Date(item.time).toDateString() : ''}`;
-            addIfUnique(parseTakeoutText(combined));
+            const combined = `${item.title || ''} ${subtext} ${item.time ? new Date(item.time).toUTCString() : ''}`;
+            handleParsed(parseTakeoutText(combined));
           });
         } catch (err) {
           alert('Invalid JSON format.');
         }
       } else if (file.name.endsWith('.html')) {
         const doc = new DOMParser().parseFromString(text, 'text/html');
-        const cells = doc.querySelectorAll('.outer-cell, .content-cell');
+        let cells = doc.querySelectorAll('.outer-cell');
+        if (cells.length === 0) cells = doc.querySelectorAll('.content-cell');
+
         if (cells.length > 0) {
-          cells.forEach(cell => addIfUnique(parseTakeoutText(cell.textContent || '')));
+          cells.forEach(cell => handleParsed(parseTakeoutText(cell.textContent || '')));
         } else {
           const lines = (doc.body.innerText || '').split('\n');
           for (let i = 0; i < lines.length; i++) {
             const chunk = `${lines[i]} ${lines[i + 1] || ''} ${lines[i + 2] || ''}`;
-            addIfUnique(parseTakeoutText(chunk));
+            handleParsed(parseTakeoutText(chunk));
           }
         }
       } else if (file.name.endsWith('.csv')) {
         const lines = text.split('\n').slice(1);
         lines.forEach(line => {
+          if (/\b(failed|declined|cancelled|canceled|expired)\b/i.test(line)) {
+            skippedFailedCount++;
+            return;
+          }
           const cols = line.split(',');
           if (cols.length >= 3) {
             const date = cols[0].trim();
@@ -362,21 +400,22 @@
             const note = cols[3] ? cols[3].replace(/"/g, '').trim() : '';
             const type = isCredit ? 'split_credit' : 'debit';
             if (merchant && !isNaN(amount) && amount > 0) {
-              addIfUnique({ id: crypto.randomUUID(), date, merchant, note, amount, type, category: autoCategorize(merchant, note, type) });
+              handleParsed({ id: crypto.randomUUID(), date, txTime: '', merchant, note, amount, type, category: autoCategorize(merchant, note, type) });
             }
           }
         });
       }
 
       const statusEl = document.getElementById('importStatus');
+      const skipNote = skippedFailedCount > 0 ? ` (${skippedFailedCount} failed/cancelled skipped)` : '';
       if (debitCount + creditCount > 0) {
         statusEl.className = 'text-xs text-emerald-400';
-        statusEl.textContent = `Imported ${debitCount} debits and ${creditCount} credits!`;
+        statusEl.textContent = `Imported ${debitCount} debits and ${creditCount} credits${skipNote}.`;
         const latestMonth = [...transactions].sort((a, b) => b.date.localeCompare(a.date))[0].date.slice(0, 7);
         document.getElementById('monthFilter').value = latestMonth;
       } else {
         statusEl.className = 'text-xs text-amber-400';
-        statusEl.textContent = `Imported 0 new transactions. Ensure you uploaded the Google Pay "My Activity" file.`;
+        statusEl.textContent = `Imported 0 new transactions${skipNote}.`;
       }
 
       saveAndRender();
@@ -460,7 +499,7 @@
     function exportCSV() {
       const selectedMonth = document.getElementById('monthFilter').value;
       const filtered = transactions.filter(t => t.date.startsWith(selectedMonth));
-      const rows = [['Date', 'Type', 'Merchant', 'Note', 'Category', 'Amount'], ...filtered.map(t => [t.date, t.type, `"${t.merchant}"`, `"${t.note || ''}"`, t.category, t.amount])];
+      const rows = [['Date', 'Time', 'Type', 'Merchant', 'Note', 'Category', 'Amount'], ...filtered.map(t => [t.date, t.txTime || '', t.type, `"${t.merchant}"`, `"${t.note || ''}"`, t.category, t.amount])];
       const csvContent = 'data:text/csv;charset=utf-8,' + rows.map(e => e.join(',')).join('\n');
       const link = document.createElement('a');
       link.setAttribute('href', encodeURI(csvContent));
@@ -497,7 +536,6 @@
           catNetTotals[t.category] = (catNetTotals[t.category] || 0) + t.amount;
         } else if (t.type === 'split_credit') {
           splitCredit += t.amount;
-          // If tagged to a specific category (e.g. Food & Dining), subtract it from that category's net spend
           if (t.category !== 'Split Settlement' && t.category !== 'Other') {
             catNetTotals[t.category] = (catNetTotals[t.category] || 0) - t.amount;
           }
@@ -546,7 +584,7 @@
                 <select onchange="updateType('${t.id}', this.value)" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs ${amtColor}">
                   <option value="debit" ${t.type === 'debit' ? 'selected' : ''}>Debit (-)</option>
                   <option value="split_credit" ${t.type === 'split_credit' ? 'selected' : ''}>Split Credit (+)</option>
-                  <option value="income_credit" ${t.type === 'income_credit' ? 'selected' : ''}>Income / Refund (+)</option>
+                  <option value="income_credit" ${t.type === 'income_credit' ? 'selected' : ''}>Reward / Income (+)</option>
                 </select>
               </td>
               <td class="py-2.5">
